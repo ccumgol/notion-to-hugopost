@@ -48,10 +48,31 @@ def sanitize_subpath(raw: str) -> str:
     return os.path.join(*parts) if parts else ""
 
 
+# double-quoted YAML 스칼라에서 이스케이프가 필요한 문자
+_YAML_ESCAPES = {
+    "\\": "\\\\",
+    '"': '\\"',
+    "\n": "\\n",
+    "\r": "\\r",
+    "\t": "\\t",
+}
+
+
 def _yaml_str(value: str) -> str:
-    """YAML 문자열 값을 안전하게 따옴표로 감싼다 (내부 따옴표 이스케이프)."""
-    escaped = str(value).replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
+    """YAML 문자열 값을 안전하게 큰따옴표로 감싼다.
+
+    역슬래시/따옴표뿐 아니라 개행·탭·기타 제어문자까지 이스케이프해
+    frontmatter 블록이 깨지는 것을 방지한다.
+    """
+    out = []
+    for ch in str(value):
+        if ch in _YAML_ESCAPES:
+            out.append(_YAML_ESCAPES[ch])
+        elif ord(ch) < 0x20:  # 그 외 제어문자 → \xHH
+            out.append(f"\\x{ord(ch):02x}")
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
 
 
 def build_frontmatter(metadata: dict) -> str:
@@ -62,14 +83,14 @@ def build_frontmatter(metadata: dict) -> str:
 
     # Hugo 발행일: Notion '생성일시' (전체 타임스탬프)
     if metadata.get("date"):
-        lines.append(f"date: {metadata['date']}")
+        lines.append(f"date: {_yaml_str(metadata['date'])}")
 
     # Hugo 작성자: Notion '생성자'
     if metadata.get("author"):
         lines.append(f"author: {_yaml_str(metadata['author'])}")
 
     if metadata.get("last_edited_time"):
-        lines.append(f"lastmod: {metadata['last_edited_time']}")
+        lines.append(f"lastmod: {_yaml_str(metadata['last_edited_time'])}")
 
     # Hugo 글목록 요약: Notion 'Summary' 속성.
     # summary는 Hugo 내장 .Summary가, description은 대부분의 테마 카드가 사용한다.
@@ -90,10 +111,10 @@ def build_frontmatter(metadata: dict) -> str:
     lines.append("comments: false")
 
     if metadata.get("notion_url"):
-        lines.append(f"notion_url: {metadata['notion_url']}")
+        lines.append(f"notion_url: {_yaml_str(metadata['notion_url'])}")
 
     if metadata.get("notion_id"):
-        lines.append(f"notion_id: {metadata['notion_id']}")
+        lines.append(f"notion_id: {_yaml_str(metadata['notion_id'])}")
 
     for key, value in metadata.items():
         if key in _RESERVED_KEYS:
@@ -114,12 +135,48 @@ def build_frontmatter(metadata: dict) -> str:
     return "\n".join(lines)
 
 
+# frontmatter 앞부분에서 notion_id 값을 읽기 위한 패턴
+_NOTION_ID_RE = re.compile(r'^notion_id:\s*"?([0-9A-Za-z-]+)"?', re.MULTILINE)
+
+
+def _existing_notion_id(file_path: str) -> str:
+    """이미 저장된 파일의 frontmatter에서 notion_id를 읽는다(없으면 빈 문자열)."""
+    try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            head = f.read(2048)
+    except OSError:
+        return ""
+    match = _NOTION_ID_RE.search(head)
+    return match.group(1) if match else ""
+
+
+def _resolve_output_path(file_path: str, notion_id: str) -> str:
+    """제목이 같은 다른 페이지가 기존 파일을 덮어쓰지 않도록 경로를 조정한다.
+
+    - 파일이 없으면 그대로.
+    - 같은 notion_id면 동일 페이지의 재변환이므로 덮어쓴다(업데이트).
+    - 다른 페이지면 notion_id 일부를 접미사로 붙여 충돌을 피한다.
+    """
+    if not os.path.exists(file_path):
+        return file_path
+
+    existing = _existing_notion_id(file_path)
+    if existing and notion_id and existing == notion_id:
+        return file_path
+
+    base, ext = os.path.splitext(file_path)
+    suffix = (notion_id or "").replace("-", "")[:8] or "dup"
+    return f"{base}-{suffix}{ext}"
+
+
 def save_page(vault_path: str, metadata: dict, body_md: str) -> str:
     """페이지를 Obsidian Vault에 저장하고 저장된 파일 경로를 반환한다."""
     os.makedirs(vault_path, exist_ok=True)
 
     filename = sanitize_filename(metadata.get("title", "Untitled")) + ".md"
-    file_path = os.path.join(vault_path, filename)
+    file_path = _resolve_output_path(
+        os.path.join(vault_path, filename), metadata.get("notion_id", "")
+    )
 
     frontmatter = build_frontmatter(metadata)
 

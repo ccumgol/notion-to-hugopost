@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nobsync"
+version = "0.2.0"
+description = "Notion 데이터베이스의 글을 Hugo 정적 웹사이트용 Markdown으로 변환하는 도구"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Gihyun Park" }]
+dependencies = [
+    "notion-client==2.3.0",
+    "python-dotenv==1.0.1",
+    "requests==2.32.3",
+    "Pillow==11.3.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==8.4.2",
+    "pytest-cov==6.0.0",
+]
+
+[project.scripts]
+nobsync = "sync:sync"
+
+[tool.setuptools]
+py-modules = ["sync"]
+packages = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-q"
