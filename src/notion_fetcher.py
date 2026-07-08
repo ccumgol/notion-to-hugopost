@@ -1,6 +1,72 @@
 """Notion API 통신 및 데이터 수집 모듈."""
 from __future__ import annotations
+
+import time
+
 from notion_client import Client
+
+# httpx 네트워크 예외도 일시 오류로 보고 재시도한다 (notion-client는 httpx 기반).
+try:
+    import httpx
+
+    _NETWORK_ERRORS: tuple = (httpx.TransportError,)
+except ImportError:  # pragma: no cover - httpx는 사실상 항상 존재
+    _NETWORK_ERRORS = ()
+
+# 재시도할 HTTP 상태 코드 (429=rate limited, 5xx=일시적 서버 오류)
+_RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+_DEFAULT_MAX_RETRIES = 5
+_DEFAULT_BASE_DELAY = 1.0
+_MAX_RETRY_DELAY = 60.0  # 지수 백오프 상한(초)
+
+
+def _is_retryable(exc: Exception) -> bool:
+    """일시적 오류(레이트리밋/서버오류/네트워크)인지 판단한다."""
+    if _NETWORK_ERRORS and isinstance(exc, _NETWORK_ERRORS):
+        return True
+    return getattr(exc, "status", None) in _RETRYABLE_STATUS
+
+
+def _parse_retry_after(exc: Exception) -> float | None:
+    """예외의 Retry-After 헤더(초)를 읽는다. 없거나 잘못되면 None."""
+    headers = getattr(exc, "headers", None) or {}
+    try:
+        value = headers.get("Retry-After") or headers.get("retry-after")
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _retry_delay(exc: Exception, attempt: int, base_delay: float) -> float:
+    """다음 재시도까지 대기할 시간(초)을 계산한다.
+
+    서버가 Retry-After를 주면 그 값을, 아니면 지수 백오프를 쓰되 상한을 둔다.
+    """
+    retry_after = _parse_retry_after(exc)
+    if retry_after is not None:
+        return min(retry_after, _MAX_RETRY_DELAY)
+    return min(base_delay * (2 ** attempt), _MAX_RETRY_DELAY)
+
+
+def _call_with_retry(
+    func,
+    *args,
+    max_retries: int = _DEFAULT_MAX_RETRIES,
+    base_delay: float = _DEFAULT_BASE_DELAY,
+    sleep=time.sleep,
+    **kwargs,
+):
+    """Notion API 호출을 지수 백오프로 재시도한다.
+
+    일시적 오류만 재시도하고, 그 외(400/401/404 등)는 즉시 전파한다.
+    """
+    for attempt in range(max_retries + 1):
+        try:
+            return func(*args, **kwargs)
+        except Exception as exc:  # noqa: BLE001 - 재시도 판단 후 재전파
+            if attempt >= max_retries or not _is_retryable(exc):
+                raise
+            sleep(_retry_delay(exc, attempt, base_delay))
 
 
 def get_ready_pages(client: Client, database_id: str, status_property: str) -> list[dict]:
@@ -19,7 +85,7 @@ def get_ready_pages(client: Client, database_id: str, status_property: str) -> l
         if cursor:
             kwargs["start_cursor"] = cursor
 
-        response = client.databases.query(**kwargs)
+        response = _call_with_retry(client.databases.query, **kwargs)
         results.extend(response["results"])
 
         if not response.get("has_more"):
@@ -31,7 +97,8 @@ def get_ready_pages(client: Client, database_id: str, status_property: str) -> l
 
 def mark_page_done(client: Client, page_id: str, status_property: str) -> None:
     """페이지의 Obsidian_status를 'Done'으로 업데이트한다."""
-    client.pages.update(
+    _call_with_retry(
+        client.pages.update,
         page_id=page_id,
         properties={
             status_property: {
@@ -51,7 +118,7 @@ def get_page_blocks(client: Client, block_id: str) -> list[dict]:
         if cursor:
             kwargs["start_cursor"] = cursor
 
-        response = client.blocks.children.list(**kwargs)
+        response = _call_with_retry(client.blocks.children.list, **kwargs)
         for block in response["results"]:
             blocks.append(block)
             if block.get("has_children"):
