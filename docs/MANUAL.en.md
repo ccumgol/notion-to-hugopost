@@ -158,8 +158,28 @@ nobsync
 > alias nobsync='cd <project-path>/notion-to-hugopost && .venv/bin/python3 sync.py'
 > ```
 
-5. **Pick the destination folder** — when the Finder dialog appears, choose your Hugo `content` folder (or a subfolder)
+5. **Specify the destination folder** — your Hugo `content` folder (or a subfolder)
+   - **macOS**: run with no argument to open a Finder picker
+   - **Any OS**: use `--vault <path>` or the `VAULT_PATH` environment variable (required on Linux/Windows/automation)
 6. **Done** — converted articles are saved, and each one is automatically set to `Done` in Notion
+
+### CLI options
+
+| Option | Description |
+|--------|-------------|
+| `--vault <path>` | Destination vault folder (falls back to `VAULT_PATH`, then macOS picker) |
+| `--dry-run` | Save files locally but **do not** flip Notion status to `Done` (safe preview) |
+| `--limit N` | Process at most N pages (testing / partial runs) |
+| `-v`, `--verbose` | Verbose logging + full stack trace on failure |
+| `-q`, `--quiet` | Warnings/errors only |
+
+```bash
+# e.g. preview up to 5 pages into a folder without changing Notion status
+.venv/bin/python3 sync.py --vault ~/my-blog/content --dry-run --limit 5
+```
+
+> 💡 On first use, or when unsure about the output, run with `--dry-run` first.
+> It never touches your Notion status, so you can review the resulting `.md` files safely.
 
 ### Example output
 
@@ -230,6 +250,7 @@ Categories: ["Computer Basics"]
 - Saved as **local files** instead of expiring Notion temporary links (amazonaws), so they stay valid
 - If **the same image as the thumbnail** appears at the top of the body, it is removed from the body automatically
 - GIF and SVG are kept as-is (not converted)
+- **Security**: external image URLs are validated to block internal-network access (SSRF); images over `MAX_IMAGE_MB` or non-image responses are rejected
 - If the webp result is larger than the original, the original is kept
 
 ---
@@ -243,7 +264,9 @@ Categories: ["Computer Basics"]
 | `STATUS_PROPERTY_NAME` | `Obsidian_status` | Status property name |
 | `THUMBNAIL_PROPERTY_NAME` | `Thumbnail` | Thumbnail property name |
 | `PATH_PROPERTY_NAME` | `Path` | Folder-sorting property name (case-insensitive) |
-| `WEBP_QUALITY` | `80` | webp compression quality (1–100; lower = smaller & lower quality) |
+| `VAULT_PATH` | (none) | Destination folder, used when `--vault` is not given (handy for automation / non-macOS) |
+| `WEBP_QUALITY` | `80` | webp compression quality (1–100; lower = smaller & lower quality). Out-of-range values are auto-clamped |
+| `MAX_IMAGE_MB` | `25` | Max allowed image download size (MB). Larger images are rejected to prevent memory exhaustion |
 
 ---
 
@@ -263,23 +286,43 @@ Hugo-reserved keys like `path` in the frontmatter break the build. The latest No
 
 **Q. The folder-selection dialog doesn't appear.**
 It may be hidden behind other windows. It's a native macOS dialog that appears centered and can be resized by dragging its corners.
+On non-macOS systems, or if you prefer no dialog, specify the path with `--vault` or the `VAULT_PATH` environment variable.
+
+**Q. I have multiple articles with the same title. Do they overwrite each other?**
+No. If a **different** article with the same title exists in the same folder, part of its `notion_id` is appended to avoid collisions.
+Re-converting the **same** article simply updates (overwrites) its existing file.
+
+**Q. Do large batches fail due to Notion rate limits?**
+Processing many pages/images at once may trigger Notion's rate limit (429). NobSync automatically retries such transient errors with exponential backoff, so it usually recovers on its own.
 
 ---
 
 ## 9. Folder structure
 
 ```
-notion-to-hugopost/
-├── .env                  # Personal settings (create yourself, do not share)
-├── .env.example          # Settings example
-├── requirements.txt      # Required libraries
-├── sync.py               # Main entry point
+NobSync/
+├── .env                    # Personal settings (create yourself, do not share)
+├── .env.example            # Settings example
+├── requirements.txt        # Runtime libraries
+├── requirements-dev.txt    # Dev/test dependencies (pytest, etc.)
+├── pyproject.toml          # Packaging & pytest config
+├── sync.py                 # Main entry point (CLI)
+├── conftest.py             # pytest path setup
 ├── docs/
-│   ├── MANUAL.ko.md      # Korean manual
-│   └── MANUAL.en.md      # English manual (this document)
-└── src/
-    ├── notion_fetcher.py # Notion API communication & data extraction
-    ├── converter.py      # Block → Hugo Markdown conversion
-    ├── image_downloader.py # Image download & webp conversion
-    └── file_writer.py    # Frontmatter generation & file saving
+│   ├── MANUAL.ko.md        # Korean manual
+│   └── MANUAL.en.md        # English manual (this document)
+├── src/
+│   ├── notion_fetcher.py   # Notion API communication, extraction & retry
+│   ├── converter.py        # Block → Hugo Markdown conversion
+│   ├── image_downloader.py # Image download, webp conversion & security checks
+│   └── file_writer.py      # Frontmatter generation & file saving
+└── tests/                  # pytest suite (85% coverage)
+```
+
+### For developers: running tests
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python3 -m pytest                       # all tests
+.venv/bin/python3 -m pytest --cov=src --cov=sync  # with coverage
 ```

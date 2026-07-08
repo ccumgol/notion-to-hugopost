@@ -158,8 +158,28 @@ nobsync
 > alias nobsync='cd <프로젝트경로>/notion-to-hugopost && .venv/bin/python3 sync.py'
 > ```
 
-5. **저장 폴더 선택** — Finder 창이 뜨면 Hugo의 `content` 폴더(또는 원하는 하위 폴더)를 고릅니다
+5. **저장 폴더 지정** — Hugo의 `content` 폴더(또는 원하는 하위 폴더)를 지정합니다
+   - **macOS**: 인자 없이 실행하면 Finder 선택 창이 뜹니다
+   - **모든 OS**: `--vault <경로>` 인자 또는 `VAULT_PATH` 환경변수로 지정 (Linux·Windows·자동화 실행에 필요)
 6. **완료** — 변환된 글이 저장되고, Notion의 해당 글은 자동으로 `Done`이 됩니다
+
+### 실행 옵션 (CLI)
+
+| 옵션 | 설명 |
+|------|------|
+| `--vault <경로>` | 저장할 Vault 폴더 경로 지정 (미지정 시 `VAULT_PATH` → macOS 선택 창 순) |
+| `--dry-run` | 파일은 로컬에 저장하되 **Notion 상태를 `Done`으로 바꾸지 않는** 안전 미리보기 |
+| `--limit N` | 최대 N개 페이지만 처리 (테스트/부분 실행용) |
+| `-v`, `--verbose` | 상세 로그 + 실패 시 전체 스택트레이스 출력 |
+| `-q`, `--quiet` | 경고·오류만 출력 |
+
+```bash
+# 예: 특정 폴더에 최대 5개만, 상태 변경 없이 미리 변환해 확인
+.venv/bin/python3 sync.py --vault ~/my-blog/content --dry-run --limit 5
+```
+
+> 💡 처음 사용하거나 변환 결과가 걱정될 때는 `--dry-run`으로 먼저 확인하세요.
+> Notion 원본 상태를 건드리지 않아 안전하며, 결과 `.md`를 눈으로 검토할 수 있습니다.
 
 ### 실행 결과 예시
 
@@ -231,6 +251,7 @@ Categories: ["컴퓨터 기초"]
 - **썸네일과 같은 이미지가 본문 맨 위에 중복**되면 본문에서 자동 제거됩니다
 - GIF·SVG는 변환하지 않고 원본을 유지합니다
 - webp 변환 결과가 원본보다 크면 원본을 유지합니다
+- **보안**: 외부 이미지 URL은 내부망 접근(SSRF)을 막기 위해 검증하고, `MAX_IMAGE_MB`를 초과하는 이미지나 이미지가 아닌 응답은 거부합니다
 
 ---
 
@@ -243,7 +264,9 @@ Categories: ["컴퓨터 기초"]
 | `STATUS_PROPERTY_NAME` | `Obsidian_status` | 상태 속성 이름 |
 | `THUMBNAIL_PROPERTY_NAME` | `Thumbnail` | 썸네일 속성 이름 |
 | `PATH_PROPERTY_NAME` | `Path` | 폴더 분류 속성 이름 (대소문자 무관) |
-| `WEBP_QUALITY` | `80` | webp 압축 품질 (1~100, 낮을수록 용량↓ 품질↓) |
+| `VAULT_PATH` | (없음) | 저장 폴더 경로. `--vault` 인자가 없을 때 사용 (자동화·비 macOS 실행에 유용) |
+| `WEBP_QUALITY` | `80` | webp 압축 품질 (1~100, 낮을수록 용량↓ 품질↓). 범위를 벗어나면 자동 보정 |
+| `MAX_IMAGE_MB` | `25` | 다운로드 허용 최대 이미지 크기(MB). 초과 이미지는 거부해 메모리 고갈 방지 |
 
 ---
 
@@ -263,23 +286,44 @@ Notion에서 그 글의 `Obsidian_status`를 다시 `Ready`로 바꾸고 `nobsyn
 
 **Q. 저장 폴더 선택 창이 안 보여요.**
 다른 창 뒤에 숨었을 수 있습니다. macOS 네이티브 창이라 화면 중앙에 뜨며, 모서리를 드래그해 크기를 조절할 수 있습니다.
+macOS가 아니거나 창을 쓰고 싶지 않으면 `--vault` 인자나 `VAULT_PATH` 환경변수로 경로를 지정하세요.
+
+**Q. 제목이 같은 글이 여러 개예요. 서로 덮어쓰나요?**
+아니요. 같은 폴더에 제목이 같은 **다른** 글이 있으면 파일명 뒤에 `notion_id` 일부가 붙어 충돌을 피합니다.
+반대로 **같은** 글을 다시 변환하면 기존 파일을 그대로 업데이트(덮어쓰기)합니다.
+
+**Q. Notion 요청이 많으면 실패하나요?**
+많은 페이지·이미지를 한 번에 처리하면 Notion이 일시적으로 요청을 제한(429)할 수 있습니다.
+NobSync는 이런 일시적 오류를 자동으로 지수 백오프 재시도하므로 대부분 스스로 회복합니다.
 
 ---
 
 ## 9. 폴더 구조
 
 ```
-notion-to-hugopost/
-├── .env                  # 개인 설정 (직접 만듦, 공유 금지)
-├── .env.example          # 설정 예시
-├── requirements.txt      # 필요한 라이브러리 목록
-├── sync.py               # 메인 실행 파일
+NobSync/
+├── .env                    # 개인 설정 (직접 만듦, 공유 금지)
+├── .env.example            # 설정 예시
+├── requirements.txt        # 실행에 필요한 라이브러리
+├── requirements-dev.txt    # 개발/테스트 의존성 (pytest 등)
+├── pyproject.toml          # 패키징·pytest 설정
+├── sync.py                 # 메인 실행 파일 (CLI)
+├── conftest.py             # pytest 경로 설정
 ├── docs/
-│   ├── MANUAL.ko.md      # 한국어 설명서 (이 문서)
-│   └── MANUAL.en.md      # 영문 설명서
-└── src/
-    ├── notion_fetcher.py # Notion API 통신·데이터 추출
-    ├── converter.py      # 블록 → Hugo Markdown 변환
-    ├── image_downloader.py # 이미지 다운로드·webp 변환
-    └── file_writer.py    # frontmatter 생성·파일 저장
+│   ├── MANUAL.ko.md        # 한국어 설명서 (이 문서)
+│   └── MANUAL.en.md        # 영문 설명서
+├── src/
+│   ├── notion_fetcher.py   # Notion API 통신·데이터 추출·재시도
+│   ├── converter.py        # 블록 → Hugo Markdown 변환
+│   ├── image_downloader.py # 이미지 다운로드·webp 변환·보안 검증
+│   └── file_writer.py      # frontmatter 생성·파일 저장
+└── tests/                  # pytest 테스트 (커버리지 85%)
+```
+
+### 개발자용: 테스트 실행
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python3 -m pytest                       # 전체 테스트
+.venv/bin/python3 -m pytest --cov=src --cov=sync  # 커버리지 포함
 ```
