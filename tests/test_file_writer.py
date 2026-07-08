@@ -61,6 +61,20 @@ def test_yaml_str_escapes_backslash():
     assert _yaml_str("a\\b") == '"a\\\\b"'
 
 
+def test_yaml_str_escapes_newline():
+    # 개행이 그대로 들어가면 frontmatter가 깨지므로 \n 으로 이스케이프
+    assert _yaml_str("line1\nline2") == '"line1\\nline2"'
+
+
+def test_yaml_str_escapes_tab_and_cr():
+    assert _yaml_str("a\tb\rc") == '"a\\tb\\rc"'
+
+
+def test_yaml_str_escapes_other_control_chars():
+    # 벨(0x07) 같은 기타 제어문자는 \xHH 로
+    assert _yaml_str("a\x07b") == '"a\\x07b"'
+
+
 # ---------- build_frontmatter ----------
 
 def test_frontmatter_minimal():
@@ -73,8 +87,21 @@ def test_frontmatter_minimal():
 
 def test_frontmatter_tags_and_date():
     fm = build_frontmatter({"title": "T", "date": "2024-01-01", "tags": ["x", "y"]})
-    assert "date: 2024-01-01" in fm
+    # date/notion_* 값도 안전하게 따옴표로 감싼다
+    assert 'date: "2024-01-01"' in fm
     assert 'tags: ["x", "y"]' in fm
+
+
+def test_frontmatter_url_is_quoted():
+    fm = build_frontmatter({"title": "T", "notion_url": "https://notion.so/abc:1"})
+    assert 'notion_url: "https://notion.so/abc:1"' in fm
+
+
+def test_frontmatter_title_with_newline_does_not_break():
+    fm = build_frontmatter({"title": "line1\nline2"})
+    # frontmatter는 정확히 두 개의 '---' 구분선만 가져야 한다
+    assert fm.count("\n---") == 1  # 닫는 구분선
+    assert 'title: "line1\\nline2"' in fm
 
 
 def test_frontmatter_summary_dual_output():

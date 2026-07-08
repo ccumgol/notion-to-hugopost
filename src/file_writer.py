@@ -48,10 +48,31 @@ def sanitize_subpath(raw: str) -> str:
     return os.path.join(*parts) if parts else ""
 
 
+# double-quoted YAML 스칼라에서 이스케이프가 필요한 문자
+_YAML_ESCAPES = {
+    "\\": "\\\\",
+    '"': '\\"',
+    "\n": "\\n",
+    "\r": "\\r",
+    "\t": "\\t",
+}
+
+
 def _yaml_str(value: str) -> str:
-    """YAML 문자열 값을 안전하게 따옴표로 감싼다 (내부 따옴표 이스케이프)."""
-    escaped = str(value).replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
+    """YAML 문자열 값을 안전하게 큰따옴표로 감싼다.
+
+    역슬래시/따옴표뿐 아니라 개행·탭·기타 제어문자까지 이스케이프해
+    frontmatter 블록이 깨지는 것을 방지한다.
+    """
+    out = []
+    for ch in str(value):
+        if ch in _YAML_ESCAPES:
+            out.append(_YAML_ESCAPES[ch])
+        elif ord(ch) < 0x20:  # 그 외 제어문자 → \xHH
+            out.append(f"\\x{ord(ch):02x}")
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
 
 
 def build_frontmatter(metadata: dict) -> str:
@@ -62,14 +83,14 @@ def build_frontmatter(metadata: dict) -> str:
 
     # Hugo 발행일: Notion '생성일시' (전체 타임스탬프)
     if metadata.get("date"):
-        lines.append(f"date: {metadata['date']}")
+        lines.append(f"date: {_yaml_str(metadata['date'])}")
 
     # Hugo 작성자: Notion '생성자'
     if metadata.get("author"):
         lines.append(f"author: {_yaml_str(metadata['author'])}")
 
     if metadata.get("last_edited_time"):
-        lines.append(f"lastmod: {metadata['last_edited_time']}")
+        lines.append(f"lastmod: {_yaml_str(metadata['last_edited_time'])}")
 
     # Hugo 글목록 요약: Notion 'Summary' 속성.
     # summary는 Hugo 내장 .Summary가, description은 대부분의 테마 카드가 사용한다.
@@ -90,10 +111,10 @@ def build_frontmatter(metadata: dict) -> str:
     lines.append("comments: false")
 
     if metadata.get("notion_url"):
-        lines.append(f"notion_url: {metadata['notion_url']}")
+        lines.append(f"notion_url: {_yaml_str(metadata['notion_url'])}")
 
     if metadata.get("notion_id"):
-        lines.append(f"notion_id: {metadata['notion_id']}")
+        lines.append(f"notion_id: {_yaml_str(metadata['notion_id'])}")
 
     for key, value in metadata.items():
         if key in _RESERVED_KEYS:
