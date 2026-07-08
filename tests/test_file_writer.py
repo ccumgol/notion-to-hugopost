@@ -6,6 +6,7 @@ from src.file_writer import (
     sanitize_subpath,
     _yaml_str,
     build_frontmatter,
+    save_page,
 )
 
 
@@ -118,3 +119,31 @@ def test_frontmatter_excludes_hugo_reserved_path():
 def test_frontmatter_bool_lowercase():
     fm = build_frontmatter({"title": "T", "featured": True})
     assert "featured: true" in fm
+
+
+# ---------- save_page 파일명 충돌 방지 ----------
+
+def test_save_page_creates_file(tmp_path):
+    meta = {"title": "Post", "notion_id": "id-1"}
+    path = save_page(str(tmp_path), meta, "body")
+    assert path.endswith("Post.md")
+    assert "body" in (tmp_path / "Post.md").read_text(encoding="utf-8")
+
+
+def test_save_page_same_notion_id_overwrites(tmp_path):
+    meta = {"title": "Post", "notion_id": "id-1"}
+    path1 = save_page(str(tmp_path), meta, "first")
+    # 같은 페이지 재변환 → 같은 파일 덮어쓰기(업데이트)
+    meta2 = {"title": "Post", "notion_id": "id-1"}
+    path2 = save_page(str(tmp_path), meta2, "second")
+    assert path1 == path2
+    assert "second" in (tmp_path / "Post.md").read_text(encoding="utf-8")
+
+
+def test_save_page_different_notion_id_gets_suffix(tmp_path):
+    save_page(str(tmp_path), {"title": "Post", "notion_id": "aaaaaaaa-1111"}, "a")
+    # 제목은 같지만 다른 페이지 → 접미사가 붙어 덮어쓰기 방지
+    path2 = save_page(str(tmp_path), {"title": "Post", "notion_id": "bbbbbbbb-2222"}, "b")
+    assert path2 != str(tmp_path / "Post.md")
+    assert (tmp_path / "Post.md").read_text(encoding="utf-8").count("a") >= 1
+    assert "bbbbbbbb" in path2

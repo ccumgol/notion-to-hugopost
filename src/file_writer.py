@@ -135,12 +135,48 @@ def build_frontmatter(metadata: dict) -> str:
     return "\n".join(lines)
 
 
+# frontmatter 앞부분에서 notion_id 값을 읽기 위한 패턴
+_NOTION_ID_RE = re.compile(r'^notion_id:\s*"?([0-9A-Za-z-]+)"?', re.MULTILINE)
+
+
+def _existing_notion_id(file_path: str) -> str:
+    """이미 저장된 파일의 frontmatter에서 notion_id를 읽는다(없으면 빈 문자열)."""
+    try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            head = f.read(2048)
+    except OSError:
+        return ""
+    match = _NOTION_ID_RE.search(head)
+    return match.group(1) if match else ""
+
+
+def _resolve_output_path(file_path: str, notion_id: str) -> str:
+    """제목이 같은 다른 페이지가 기존 파일을 덮어쓰지 않도록 경로를 조정한다.
+
+    - 파일이 없으면 그대로.
+    - 같은 notion_id면 동일 페이지의 재변환이므로 덮어쓴다(업데이트).
+    - 다른 페이지면 notion_id 일부를 접미사로 붙여 충돌을 피한다.
+    """
+    if not os.path.exists(file_path):
+        return file_path
+
+    existing = _existing_notion_id(file_path)
+    if existing and notion_id and existing == notion_id:
+        return file_path
+
+    base, ext = os.path.splitext(file_path)
+    suffix = (notion_id or "").replace("-", "")[:8] or "dup"
+    return f"{base}-{suffix}{ext}"
+
+
 def save_page(vault_path: str, metadata: dict, body_md: str) -> str:
     """페이지를 Obsidian Vault에 저장하고 저장된 파일 경로를 반환한다."""
     os.makedirs(vault_path, exist_ok=True)
 
     filename = sanitize_filename(metadata.get("title", "Untitled")) + ".md"
-    file_path = os.path.join(vault_path, filename)
+    file_path = _resolve_output_path(
+        os.path.join(vault_path, filename), metadata.get("notion_id", "")
+    )
 
     frontmatter = build_frontmatter(metadata)
 
