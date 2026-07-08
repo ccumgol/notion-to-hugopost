@@ -112,3 +112,76 @@ def test_download_saves_small_image(_allow_all_urls, monkeypatch, tmp_path):
 
 def test_webp_quality_is_clamped():
     assert 1 <= dl.WEBP_QUALITY <= 100
+
+
+# ---------- URL 유틸 ----------
+
+def test_ext_from_url():
+    assert dl._ext_from_url("https://x/a.PNG?sig=1") == ".png"
+    assert dl._ext_from_url("https://x/a") == ".jpg"  # 확장자 없으면 기본값
+    assert dl._ext_from_url("https://x/a.bmp") == ".jpg"  # 미허용 확장자 → 기본값
+
+
+def test_filename_from_url_ignores_query():
+    assert dl._filename_from_url("https://x/path/pic.png?token=abc") == "pic.png"
+
+
+def test_media_url_file_and_external():
+    assert dl._media_url({"type": "file", "file": {"url": "u1"}}) == "u1"
+    assert dl._media_url({"type": "external", "external": {"url": "u2"}}) == "u2"
+    assert dl._media_url({"type": "other"}) == ""
+
+
+# ---------- extract_thumbnail_url ----------
+
+def test_thumbnail_from_files_property():
+    page = {"properties": {"Thumbnail": {"type": "files",
+            "files": [{"type": "file", "file": {"url": "thumb.png"}}]}}}
+    assert dl.extract_thumbnail_url(page, "Thumbnail") == "thumb.png"
+
+
+def test_thumbnail_falls_back_to_cover():
+    page = {"properties": {}, "cover": {"type": "external", "external": {"url": "cover.png"}}}
+    assert dl.extract_thumbnail_url(page, "Thumbnail") == "cover.png"
+
+
+def test_thumbnail_none_when_absent():
+    assert dl.extract_thumbnail_url({"properties": {}}, "Thumbnail") is None
+
+
+# ---------- download_content_images (저장은 목킹) ----------
+
+def test_download_content_images_maps_and_dedups(monkeypatch, tmp_path):
+    saved = []
+
+    def fake_save(url, vault, base):
+        saved.append((url, base))
+        return f"images/{base}.webp"
+
+    monkeypatch.setattr(dl, "_save_image", fake_save)
+
+    blocks = [
+        {"type": "image", "id": "keep",
+         "image": {"type": "file", "file": {"url": "https://x/body.png"}}},
+        {"type": "image", "id": "dup",
+         "image": {"type": "file", "file": {"url": "https://x/thumb.png"}}},
+    ]
+    result = dl.download_content_images(
+        blocks, str(tmp_path), "post", thumbnail_url="https://cdn/thumb.png"
+    )
+    # 썸네일과 같은 파일명(thumb.png)은 None으로 제거 표시
+    assert result["dup"] is None
+    # 본문 이미지는 저장되어 상대경로 매핑
+    assert result["keep"] == "images/post-1.webp"
+
+
+def test_download_content_images_keeps_url_on_failure(monkeypatch, tmp_path):
+    def fail_save(url, vault, base):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(dl, "_save_image", fail_save)
+    blocks = [{"type": "image", "id": "i",
+               "image": {"type": "file", "file": {"url": "https://x/a.png"}}}]
+    result = dl.download_content_images(blocks, str(tmp_path), "post")
+    # 실패 시 원본 URL 유지(콘텐츠 유실 방지)
+    assert result["i"] == "https://x/a.png"

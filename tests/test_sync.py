@@ -83,3 +83,62 @@ def test_parser_flags():
     assert args.vault == "/tmp/v"
     assert args.dry_run is True
     assert args.limit == 3
+
+
+# ---------- sync() 통합 (fake client/함수 주입) ----------
+
+def _wire_fakes(monkeypatch, page, blocks, marked):
+    monkeypatch.setenv("NOTION_TOKEN", "t")
+    monkeypatch.setenv("DATABASE_ID", "d")
+    monkeypatch.setattr(sync, "Client", lambda auth: object())
+    monkeypatch.setattr(sync, "get_ready_pages", lambda c, d, s: [page] if page else [])
+    monkeypatch.setattr(sync, "get_page_blocks", lambda c, pid: blocks)
+    monkeypatch.setattr(sync, "extract_thumbnail_url", lambda p, t: None)
+    monkeypatch.setattr(sync, "download_content_images", lambda *a, **k: {})
+    monkeypatch.setattr(sync, "mark_page_done", lambda c, pid, s: marked.append(pid))
+
+
+_PAGE = {
+    "id": "p1", "url": "https://n/p1",
+    "created_time": "2024-01-01T00:00:00.000Z",
+    "last_edited_time": "2024-01-02T00:00:00.000Z",
+    "properties": {"Name": {"type": "title", "title": [{"plain_text": "Hello"}]}},
+}
+_BLOCKS = [{"type": "paragraph",
+            "paragraph": {"rich_text": [{"plain_text": "body", "annotations": {}}]}}]
+
+
+def test_sync_end_to_end_writes_and_marks(monkeypatch, tmp_path):
+    marked = []
+    _wire_fakes(monkeypatch, _PAGE, _BLOCKS, marked)
+    args = sync.build_arg_parser().parse_args(["--vault", str(tmp_path)])
+    sync.sync(args)
+    out = tmp_path / "Hello.md"
+    assert out.exists()
+    assert "body" in out.read_text(encoding="utf-8")
+    assert marked == ["p1"]  # 저장 후 Done 처리
+
+
+def test_sync_dry_run_does_not_mark(monkeypatch, tmp_path):
+    marked = []
+    _wire_fakes(monkeypatch, _PAGE, _BLOCKS, marked)
+    args = sync.build_arg_parser().parse_args(["--vault", str(tmp_path), "--dry-run"])
+    sync.sync(args)
+    assert (tmp_path / "Hello.md").exists()
+    assert marked == []  # dry-run: Notion 상태 불변
+
+
+def test_sync_no_pages_returns_early(monkeypatch, tmp_path):
+    marked = []
+    _wire_fakes(monkeypatch, None, _BLOCKS, marked)
+    args = sync.build_arg_parser().parse_args(["--vault", str(tmp_path)])
+    sync.sync(args)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_sync_missing_token_exits(monkeypatch, tmp_path):
+    monkeypatch.delenv("NOTION_TOKEN", raising=False)
+    monkeypatch.delenv("DATABASE_ID", raising=False)
+    args = sync.build_arg_parser().parse_args(["--vault", str(tmp_path)])
+    with pytest.raises(SystemExit):
+        sync.sync(args)

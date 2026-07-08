@@ -98,3 +98,120 @@ def test_non_retryable_raises_immediately():
     with pytest.raises(_FakeAPIError):
         nf._call_with_retry(fn, sleep=lambda s: None)
     assert calls["n"] == 1  # 재시도 없음
+
+
+# ---------- extract_page_metadata ----------
+
+def test_extract_metadata_core_fields():
+    page = {
+        "id": "pid",
+        "url": "https://n/pid",
+        "created_time": "2024-01-02T03:04:05.000Z",
+        "last_edited_time": "2024-02-03T04:05:06.000Z",
+        "properties": {
+            "Name": {"type": "title", "title": [{"plain_text": "Hello"}]},
+            "tags": {"type": "multi_select", "multi_select": [{"name": "a"}, {"name": "b"}]},
+            "Categories": {"type": "multi_select", "multi_select": [{"name": "c"}]},
+            "Summary": {"type": "rich_text", "rich_text": [{"plain_text": "sum"}]},
+            "Views": {"type": "number", "number": 5},
+            "Pinned": {"type": "checkbox", "checkbox": True},
+            "Kind": {"type": "select", "select": {"name": "post"}},
+            "Obsidian_status": {"type": "select", "select": {"name": "Ready"}},
+        },
+    }
+    md = nf.extract_page_metadata(page)
+    assert md["title"] == "Hello"
+    assert md["notion_id"] == "pid"
+    assert md["created_time"] == "2024-01-02"
+    assert md["last_edited_time"] == "2024-02-03"
+    assert md["date"] == "2024-01-02T03:04:05.000Z"
+    assert md["tags"] == ["a", "b"]
+    assert md["Categories"] == ["c"]
+    assert md["summary"] == "sum"
+    assert md["Views"] == 5
+    assert md["Pinned"] is True
+    assert md["Kind"] == "post"
+    # 관리용 상태 속성은 frontmatter에서 제외
+    assert "Obsidian_status" not in md
+
+
+def test_extract_metadata_created_by_and_time_props():
+    page = {
+        "id": "p", "url": "", "created_time": "", "last_edited_time": "",
+        "properties": {
+            "Name": {"type": "title", "title": [{"plain_text": "T"}]},
+            "생성일시": {"type": "created_time", "created_time": "2025-05-05T00:00:00.000Z"},
+            "생성자": {"type": "created_by", "created_by": {"name": "Kim"}},
+        },
+    }
+    md = nf.extract_page_metadata(page)
+    assert md["date"] == "2025-05-05T00:00:00.000Z"
+    assert md["author"] == "Kim"
+
+
+# ---------- extract_subpath ----------
+
+def test_subpath_rich_text():
+    page = {"properties": {"Path": {"type": "rich_text", "rich_text": [{"plain_text": "blog"}]}}}
+    assert nf.extract_subpath(page, "Path") == "blog"
+
+
+def test_subpath_multi_select_joined():
+    page = {"properties": {"Path": {"type": "multi_select",
+            "multi_select": [{"name": "class"}, {"name": "basic"}]}}}
+    assert nf.extract_subpath(page, "Path") == "class/basic"
+
+
+def test_subpath_select():
+    page = {"properties": {"Path": {"type": "select", "select": {"name": "blog"}}}}
+    assert nf.extract_subpath(page, "Path") == "blog"
+
+
+def test_subpath_case_insensitive_lookup():
+    page = {"properties": {"path": {"type": "rich_text", "rich_text": [{"plain_text": "x"}]}}}
+    assert nf.extract_subpath(page, "Path") == "x"
+
+
+def test_subpath_missing_returns_empty():
+    assert nf.extract_subpath({"properties": {}}, "Path") == ""
+
+
+# ---------- get_ready_pages / get_page_blocks (fake client) ----------
+
+class _FakeDatabases:
+    def __init__(self, pages):
+        self._pages = pages
+
+    def query(self, **kwargs):
+        return {"results": self._pages, "has_more": False}
+
+
+class _FakeBlocksChildren:
+    def __init__(self, mapping):
+        self._mapping = mapping
+
+    def list(self, **kwargs):
+        return {"results": self._mapping.get(kwargs["block_id"], []), "has_more": False}
+
+
+class _FakeClient:
+    def __init__(self, pages=None, block_map=None):
+        self.databases = _FakeDatabases(pages or [])
+        self.blocks = type("B", (), {"children": _FakeBlocksChildren(block_map or {})})()
+
+
+def test_get_ready_pages_collects_results():
+    client = _FakeClient(pages=[{"id": "1"}, {"id": "2"}])
+    pages = nf.get_ready_pages(client, "db", "Obsidian_status")
+    assert [p["id"] for p in pages] == ["1", "2"]
+
+
+def test_get_page_blocks_recurses_children():
+    block_map = {
+        "root": [{"id": "b1", "type": "paragraph", "has_children": True}],
+        "b1": [{"id": "b2", "type": "paragraph", "has_children": False}],
+    }
+    client = _FakeClient(block_map=block_map)
+    blocks = nf.get_page_blocks(client, "root")
+    assert blocks[0]["id"] == "b1"
+    assert blocks[0]["children"][0]["id"] == "b2"
