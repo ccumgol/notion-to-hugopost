@@ -1,7 +1,30 @@
 """Notion 블록을 Markdown으로 변환하는 모듈."""
 from __future__ import annotations
 
+import os
 import re
+
+# 토글 변환 방식:
+#   "details" (기본) → 접이식 <details>/<summary> HTML (네이티브 ►/▼ 마커)
+#   "expand"         → 제목(굵게) + 내용을 펼쳐서 렌더링(구 방식)
+# details 방식은 Hugo에서 markup.goldmark.renderer.unsafe=true 가 필요하다.
+_TOGGLE_STYLE = os.environ.get("TOGGLE_STYLE", "details").strip().lower()
+
+
+def _toggle_details(summary_text: str, children_md: str) -> str:
+    """토글을 접이식 <details>/<summary>로 변환한다(기본 닫힘).
+
+    goldmark가 내부 마크다운을 렌더링하도록 summary와 본문을 빈 줄로 구분한다.
+    HTML 블록이 코드블록으로 오인되지 않도록 들여쓰기 없이 좌측 정렬로 출력한다.
+    """
+    summary = summary_text or "toggle"
+    parts = ["<details>", f"<summary>{summary}</summary>"]
+    if children_md:
+        parts.append("")
+        parts.append(children_md)
+        parts.append("")
+    parts.append("</details>")
+    return "\n".join(parts)
 
 _HEADING_LEVELS = {"heading_1": 1, "heading_2": 2, "heading_3": 3}
 _LIST_TYPES = {"bulleted_list_item", "numbered_list_item", "to_do"}
@@ -229,9 +252,11 @@ def _convert_block(
         return result
 
     elif block_type == "toggle":
-        # 토글은 펼친 형태로: 제목(굵게) + 내부 내용을 같은 레벨의 본문으로 렌더링
         text = _rich_texts_to_md(block["toggle"]["rich_text"], ctx)
         children_md = _render_children(block, depth, ctx)
+        # 기본: 접이식 <details>(네이티브 ►/▼ 마커). "expand"면 펼쳐서 렌더링.
+        if _TOGGLE_STYLE == "details":
+            return _toggle_details(text, children_md)
         result = f"{indent}**{text}**" if text else ""
         if children_md:
             result = f"{result}\n\n{children_md}" if result else children_md
