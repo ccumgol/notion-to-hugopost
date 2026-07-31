@@ -210,8 +210,8 @@ nobsync
 | Bulleted list | `- item` |
 | Numbered list | `1. item` |
 | To-do (checkbox) | `- [ ]` / `- [x]` |
-| Toggle | Bold title + expanded content |
-| Toggle heading | Heading + expanded content |
+| Toggle | Collapsible `<details>`/`<summary>` (closed by default, native ►/▼ button). `TOGGLE_STYLE=expand` renders it expanded |
+| Toggle heading | Heading + expanded content (always expanded to preserve TOC/anchors) |
 | Quote | `> quote` |
 | Callout | `> 💡 content` |
 | Code | ` ```lang ` code block (language identifier auto-corrected) |
@@ -267,6 +267,29 @@ Categories: ["Computer Basics"]
 | `VAULT_PATH` | (none) | Destination folder, used when `--vault` is not given (handy for automation / non-macOS) |
 | `WEBP_QUALITY` | `80` | webp compression quality (1–100; lower = smaller & lower quality). Out-of-range values are auto-clamped |
 | `MAX_IMAGE_MB` | `25` | Max allowed image download size (MB). Larger images are rejected to prevent memory exhaustion |
+| `TOGGLE_STYLE` | `details` | Toggle rendering: `details` = collapsible (closed), `expand` = rendered expanded |
+
+> ⚠️ **To use collapsible toggles (`<details>`)**, Hugo must be allowed to render raw HTML.
+> Add the following to `hugo.toml` (or `config.toml`); otherwise `<details>` tags show up as literal text.
+> ```toml
+> [markup.goldmark.renderer]
+>   unsafe = true
+> ```
+
+### Customizing the toggle button (optional)
+
+`<details>` shows open/closed state with the browser's default triangle (closed ▶ / open ▼).
+To use the exact `►` glyph, add this CSS to your Hugo theme:
+
+```css
+details > summary {
+  list-style: none;      /* remove default marker */
+  cursor: pointer;
+}
+details > summary::-webkit-details-marker { display: none; }  /* remove Safari/Chrome marker */
+details > summary::before { content: "► "; }   /* closed */
+details[open] > summary::before { content: "▼ "; }  /* open */
+```
 
 ---
 

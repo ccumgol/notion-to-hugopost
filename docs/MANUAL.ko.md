@@ -210,8 +210,8 @@ nobsync
 | 글머리 기호 목록 | `- 항목` |
 | 번호 목록 | `1. 항목` |
 | 할 일(체크박스) | `- [ ]` / `- [x]` |
-| 토글 | 제목(굵게) + 펼쳐진 내용 |
-| 토글 제목(heading) | 제목 + 펼쳐진 내용 |
+| 토글 | 접이식 `<details>`/`<summary>` (기본 닫힘, 네이티브 ►/▼ 버튼). `TOGGLE_STYLE=expand`면 펼쳐서 렌더링 |
+| 토글 제목(heading) | 제목 + 펼쳐진 내용 (목차·앵커 유지를 위해 항상 펼침) |
 | 인용 | `> 인용문` |
 | 콜아웃 | `> 💡 내용` |
 | 코드 | ` ```언어 ` 코드 블록 (언어 식별자 자동 보정) |
@@ -267,6 +267,29 @@ Categories: ["컴퓨터 기초"]
 | `VAULT_PATH` | (없음) | 저장 폴더 경로. `--vault` 인자가 없을 때 사용 (자동화·비 macOS 실행에 유용) |
 | `WEBP_QUALITY` | `80` | webp 압축 품질 (1~100, 낮을수록 용량↓ 품질↓). 범위를 벗어나면 자동 보정 |
 | `MAX_IMAGE_MB` | `25` | 다운로드 허용 최대 이미지 크기(MB). 초과 이미지는 거부해 메모리 고갈 방지 |
+| `TOGGLE_STYLE` | `details` | 토글 변환 방식. `details`=접이식(닫힘), `expand`=펼쳐서 렌더링 |
+
+> ⚠️ **토글 접이식(`<details>`)을 쓰려면** Hugo 설정에서 HTML 렌더링을 허용해야 합니다.
+> `hugo.toml`(또는 `config.toml`)에 아래를 추가하세요. 없으면 `<details>` 태그가 그대로 글자로 보입니다.
+> ```toml
+> [markup.goldmark.renderer]
+>   unsafe = true
+> ```
+
+### 토글 버튼 모양 다듬기 (선택)
+
+`<details>`는 브라우저 기본 삼각형 버튼(닫힘 ▶ / 열림 ▼)으로 열림·닫힘을 표시합니다.
+정확히 `►` 글리프로 바꾸고 싶으면 Hugo 테마의 CSS에 아래를 추가하세요:
+
+```css
+details > summary {
+  list-style: none;      /* 기본 마커 제거 */
+  cursor: pointer;
+}
+details > summary::-webkit-details-marker { display: none; }  /* Safari/Chrome 기본 마커 제거 */
+details > summary::before { content: "► "; }   /* 닫힘 상태 */
+details[open] > summary::before { content: "▼ "; }  /* 열림 상태 */
+```
 
 ---
 

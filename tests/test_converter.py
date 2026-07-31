@@ -211,11 +211,29 @@ def test_callout_with_emoji():
     assert blocks_to_markdown([b]) == "> 💡 note"
 
 
-def test_toggle_expands_children():
+def test_toggle_details_default_closed():
+    # 기본(TOGGLE_STYLE=details): 접힌 <details>/<summary>로 변환
+    b = {"type": "toggle", "toggle": {"rich_text": [_rt("T")]},
+         "children": [{"type": "paragraph", "paragraph": {"rich_text": [_rt("body")]}}]}
+    md = blocks_to_markdown([b])
+    assert md == "<details>\n<summary>T</summary>\n\nbody\n\n</details>"
+
+
+def test_toggle_details_without_children():
+    b = {"type": "toggle", "toggle": {"rich_text": [_rt("empty")]}}
+    md = blocks_to_markdown([b])
+    assert md == "<details>\n<summary>empty</summary>\n</details>"
+
+
+def test_toggle_expand_style_via_env(monkeypatch):
+    # TOGGLE_STYLE=expand 로 되돌리면 기존 펼침 방식
+    import src.converter as c
+    monkeypatch.setattr(c, "_TOGGLE_STYLE", "expand")
     b = {"type": "toggle", "toggle": {"rich_text": [_rt("T")]},
          "children": [{"type": "paragraph", "paragraph": {"rich_text": [_rt("body")]}}]}
     md = blocks_to_markdown([b])
     assert "**T**" in md and "body" in md
+    assert "<details>" not in md
 
 
 def test_code_with_caption():
