@@ -21,6 +21,10 @@ _VALID_EXT = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg")
 # webp로 변환할 래스터 포맷 (gif=애니메이션, svg=벡터, webp=이미 변환됨 → 제외)
 _CONVERT_TO_WEBP = (".png", ".jpg", ".jpeg")
 
+# Notion API로 올린 파일은 서버가 종류를 모른다는 뜻의 이 값으로 응답하기도 한다.
+# 이때는 Content-Type 대신 파일 앞부분(매직 바이트)으로 그림인지 확인한다.
+_GENERIC_CONTENT_TYPES = ("binary/octet-stream", "application/octet-stream")
+
 _DOWNLOAD_TIMEOUT = 30
 _DOWNLOAD_CHUNK = 64 * 1024  # 64KB 씩 스트리밍
 
@@ -90,17 +94,39 @@ def _ext_from_url(url: str) -> str:
     return ext if ext in _VALID_EXT else ".jpg"
 
 
+def _sniff_image_ext(content: bytes) -> str | None:
+    """파일 앞부분(매직 바이트)으로 실제 이미지 형식을 판별해 확장자를 반환한다.
+
+    판별할 수 없으면(이미지가 아니면) None.
+    """
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if content.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if content[:6] in (b"GIF87a", b"GIF89a"):
+        return ".gif"
+    if content[:4] == b"RIFF" and content[8:12] == b"WEBP":
+        return ".webp"
+    head = content[:1024].lstrip().lower()
+    if head.startswith(b"<svg") or (head.startswith(b"<?xml") and b"<svg" in head):
+        return ".svg"
+    return None
+
+
 def _filename_from_url(url: str) -> str:
     """URL 경로의 마지막 세그먼트(파일명)를 반환한다(서명 쿼리 제외)."""
     return os.path.basename(urllib.parse.urlparse(url).path)
 
 
-def _download_bounded(url: str) -> bytes:
+def _download_bounded(url: str) -> tuple[bytes, str]:
     """이미지를 스트리밍으로 내려받되, 크기 상한과 Content-Type을 검증한다.
 
     - Content-Length 헤더가 상한을 초과하면 즉시 거부한다.
     - 헤더가 없거나 거짓일 수 있으므로 실제 스트림 누적량도 함께 검사한다.
-    - Content-Type이 명시돼 있는데 image/* 가 아니면 거부한다.
+    - Content-Type이 image/* 도, 범용 바이너리(octet-stream)도 아니면 거부한다.
+      범용 바이너리는 호출한 쪽에서 매직 바이트로 다시 확인한다.
+
+    반환: (내용 바이트, 소문자 Content-Type — 없으면 빈 문자열)
     """
     try:
         with requests.get(
@@ -109,7 +135,11 @@ def _download_bounded(url: str) -> bytes:
             response.raise_for_status()
 
             content_type = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
-            if content_type and not content_type.startswith("image/"):
+            if (
+                content_type
+                and not content_type.startswith("image/")
+                and content_type not in _GENERIC_CONTENT_TYPES
+            ):
                 raise RuntimeError(
                     f"이미지가 아닌 Content-Type 응답입니다 ({content_type}): {url}"
                 )
@@ -131,7 +161,7 @@ def _download_bounded(url: str) -> bytes:
                         f"이미지 크기가 상한({MAX_IMAGE_BYTES} bytes)을 초과합니다: {url}"
                     )
                 buffer.write(chunk)
-            return buffer.getvalue()
+            return buffer.getvalue(), content_type
     except requests.RequestException as e:
         raise RuntimeError(f"이미지 다운로드 실패 ({url}): {e}") from e
 
@@ -145,8 +175,15 @@ def _save_image(url: str, vault_path: str, filename_base: str) -> str:
     os.makedirs(images_dir, exist_ok=True)
 
     _assert_safe_url(url)
-    content = _download_bounded(url)
-    ext = _ext_from_url(url)
+    content, content_type = _download_bounded(url)
+
+    # 확장자는 URL 이름이 아니라 실제 내용으로 정한다 (이름은 .webp인데 PNG 같은 불일치 방지)
+    sniffed = _sniff_image_ext(content)
+    if sniffed is None and content_type in _GENERIC_CONTENT_TYPES:
+        raise RuntimeError(
+            f"이미지가 아닌 파일입니다 (Content-Type {content_type}, 형식 판별 불가): {url}"
+        )
+    ext = sniffed or _ext_from_url(url)
 
     # PNG/JPG → webp 변환
     if _PIL_AVAILABLE and ext in _CONVERT_TO_WEBP:

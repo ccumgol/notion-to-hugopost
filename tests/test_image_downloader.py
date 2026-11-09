@@ -185,3 +185,56 @@ def test_download_content_images_keeps_url_on_failure(monkeypatch, tmp_path):
     result = dl.download_content_images(blocks, str(tmp_path), "post")
     # 실패 시 원본 URL 유지(콘텐츠 유실 방지)
     assert result["i"] == "https://x/a.png"
+
+
+# ---------- 파일 종류 표시가 octet-stream인 그림 (Notion API로 올린 파일) ----------
+
+_PNG_1PX = (
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00"
+    b"\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc\xf8\xcf\xc0\xf0\x1f\x00\x05\x00\x01\xff\x89\x99"
+    b"=\x1d\x00\x00\x00\x00IEND\xaeB`\x82"
+)
+
+
+def test_sniff_image_ext():
+    assert dl._sniff_image_ext(_PNG_1PX) == ".png"
+    assert dl._sniff_image_ext(b"\xff\xd8\xff\xe0rest") == ".jpg"
+    assert dl._sniff_image_ext(b"GIF89a....") == ".gif"
+    assert dl._sniff_image_ext(b"RIFF\x00\x00\x00\x00WEBPVP8 ") == ".webp"
+    assert dl._sniff_image_ext(b'<?xml version="1.0"?><svg xmlns="x"></svg>') == ".svg"
+    assert dl._sniff_image_ext(b"<html><body>hi</body></html>") is None
+
+
+@pytest.mark.parametrize("ctype", ["binary/octet-stream", "application/octet-stream"])
+def test_octet_stream_png_is_accepted(_allow_all_urls, monkeypatch, tmp_path, ctype):
+    monkeypatch.setattr(
+        dl.requests, "get",
+        lambda *a, **k: _FakeResp([_PNG_1PX], headers={"Content-Type": ctype}),
+    )
+    rel = dl._save_image("https://x/04.png", str(tmp_path), "thumb")
+    saved = tmp_path / rel
+    assert saved.exists()
+    # 확장자와 실제 내용이 일치해야 한다 (Hugo 빌드 오류 방지)
+    assert dl._sniff_image_ext(saved.read_bytes()) == saved.suffix
+
+
+def test_octet_stream_non_image_is_rejected(_allow_all_urls, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        dl.requests, "get",
+        lambda *a, **k: _FakeResp([b"<html>evil</html>"],
+                                  headers={"Content-Type": "application/octet-stream"}),
+    )
+    with pytest.raises(RuntimeError, match="이미지"):
+        dl._save_image("https://x/evil.png", str(tmp_path), "evil")
+    assert not (tmp_path / "images").exists() or not any((tmp_path / "images").iterdir())
+
+
+def test_extension_follows_content_not_url(_allow_all_urls, monkeypatch, tmp_path):
+    # URL은 .webp인데 실제 내용은 PNG → .webp 이름에 PNG가 들어가면 안 된다
+    monkeypatch.setattr(dl, "_PIL_AVAILABLE", False)  # 변환 없이 원본 저장 경로 확인
+    monkeypatch.setattr(
+        dl.requests, "get",
+        lambda *a, **k: _FakeResp([_PNG_1PX], headers={"Content-Type": "image/png"}),
+    )
+    rel = dl._save_image("https://x/pic.webp", str(tmp_path), "pic")
+    assert rel == "images/pic.png"

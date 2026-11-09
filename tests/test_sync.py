@@ -142,3 +142,19 @@ def test_sync_missing_token_exits(monkeypatch, tmp_path):
     args = sync.build_arg_parser().parse_args(["--vault", str(tmp_path)])
     with pytest.raises(SystemExit):
         sync.sync(args)
+
+
+def test_sync_reports_thumbnail_failures(monkeypatch, tmp_path, caplog):
+    marked = []
+    _wire_fakes(monkeypatch, _PAGE, _BLOCKS, marked)
+    monkeypatch.setattr(sync, "extract_thumbnail_url", lambda p, t: "https://x/04.png")
+
+    def boom(*a, **k):
+        raise RuntimeError("이미지가 아닌 파일입니다")
+
+    monkeypatch.setattr(sync, "download_thumbnail", boom)
+    args = sync.build_arg_parser().parse_args(["--vault", str(tmp_path)])
+    with caplog.at_level("WARNING", logger="nobsync"):
+        sync.sync(args)
+    summary = [r.getMessage() for r in caplog.records if "썸네일 실패" in r.getMessage()]
+    assert summary and "Hello" in "\n".join(r.getMessage() for r in caplog.records)

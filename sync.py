@@ -197,6 +197,7 @@ def sync(args: argparse.Namespace | None = None) -> None:
 
     saved = 0
     failed = 0
+    thumbnail_failed: list[str] = []  # 썸네일 없이 저장된 글 제목 (마지막에 모아서 알림)
 
     for page in pages:
         page_id = page["id"]
@@ -229,6 +230,7 @@ def sync(args: argparse.Namespace | None = None) -> None:
                     logger.info("  썸네일 저장 → %s", image_rel_path)
                 except RuntimeError as e:
                     logger.warning("  [썸네일 경고] %s", e)
+                    thumbnail_failed.append(title)
 
             blocks = get_page_blocks(client, page_id)
 
@@ -261,6 +263,13 @@ def sync(args: argparse.Namespace | None = None) -> None:
             failed += 1
 
     logger.info("[완료] 저장: %d개 | 실패: %d개", saved, failed)
+    if thumbnail_failed:
+        logger.warning(
+            "[썸네일 실패] %d개 글이 썸네일 없이 저장되었습니다. "
+            "Notion에서 Thumbnail을 다시 올린 뒤 다시 동기화하세요:\n%s",
+            len(thumbnail_failed),
+            "\n".join(f"  - {t}" for t in thumbnail_failed),
+        )
     logger.info("[경로] %s", vault_path)
 
 
